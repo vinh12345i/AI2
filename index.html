@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Cử Chỉ Tay → Tiếng Việt Có Dấu</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #0b1120;
+      color: #f8fafc;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .box {
+      position: relative;
+      width: 100%;
+      max-width: 520px;
+      aspect-ratio: 4 / 3;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #000;
+      border: 2px solid #334155;
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      justify-content: center;
+      width: 100%;
+      max-width: 520px;
+    }
+    button {
+      padding: 9px 12px;
+      border: 0;
+      border-radius: 10px;
+      font-weight: 600;
+      background: #38bdf8;
+      color: #0f172a;
+      cursor: pointer;
+    }
+    button.group { background: #a855f7; color: #fff; }
+    button.tone { background: #0ea5e9; color: #fff; min-width: 42px; }
+    button.sub { background: #334155; color: #f8fafc; }
+    textarea {
+      width: 100%;
+      max-width: 520px;
+      height: 110px;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 22px;
+      background: #1e293b;
+      color: #fff;
+      border: 1px solid #475569;
+    }
+    .legend {
+      font-size: 12px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      max-width: 520px;
+      background: #1e293b;
+      padding: 10px 12px;
+      border-radius: 10px;
+      width: 100%;
+    }
+    .legend b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <h3 style="margin:0;">AI Cử Chỉ Tay → Tiếng Việt Có Dấu</h3>
+
+  <div class="box">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div class="badge" id="badge">Bấm "Bật Camera & AI" để bắt đầu</div>
+  </div>
+
+  <div class="bar">
+    <button id="startBtn">Bật Camera & AI</button>
+    <button class="group" id="groupBtn">Nhóm 1: A → M</button>
+    <button class="sub" id="spaceBtn">Cách</button>
+    <button class="sub" id="backBtn">Xóa 1</button>
+    <button class="sub" id="clearBtn">Xóa hết</button>
+  </div>
+
+  <div class="bar" id="toneBar">
+    <button class="tone" data-tone="sac">´ Sắc</button>
+    <button class="tone" data-tone="huyen">` Huyền</button>
+    <button class="tone" data-tone="hoi">? Hỏi</button>
+    <button class="tone" data-tone="nga">~ Ngã</button>
+    <button class="tone" data-tone="nang">. Nặng</button>
+    <button class="tone" data-tone="mu">^/˘ Mũ-Á</button>
+    <button class="tone" data-tone="moc">ơ/ư Móc</button>
+    <button class="tone" data-tone="d">đ Đ</button>
+  </div>
+
+  <textarea id="out" placeholder="Kết quả tiếng Việt có dấu sẽ hiện ở đây..."></textarea>
+  <div class="legend" id="legendBox"></div>
+
+  <script type="module">
+    import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const badge = document.getElementById("badge");
+    const out = document.getElementById("out");
+    const legendBox = document.getElementById("legendBox");
+
+    let landmarker = null;
+    let running = false;
+    let group = 1; // 1: A-M, 2: N-Z, 3: Dấu
+    let lastPattern = "";
+    let holdStart = 0;
+    let locked = false;
+
+    const MAP_1 = {
+      "0000": "A", "1000": "B", "0100": "C", "0010": "D", "0001": "E",
+      "1100": "F", "1010": "G", "1001": "H", "0110": "I", "0101": "J",
+      "0011": "K", "1110": "L", "1111": "M"
+    };
+    const MAP_2 = {
+      "0000": "N", "1000": "O", "0100": "P", "0010": "Q", "0001": "R",
+      "1100": "S", "1010": "T", "1001": "U", "0110": "V", "0101": "W",
+      "0011": "X", "1110": "Y", "1111": "Z"
+    };
+    const MAP_3 = {
+      "1000": "sac",
+      "0100": "huyen",
+      "0010": "hoi",
+      "0001": "nga",
+      "1100": "nang",
+      "1110": "mu",
+      "1011": "moc",
+      "1111": "d"
+    };
+
+    const TONE_MAP = {
+      sac:   { a:"á", ă:"ắ", â:"ấ", e:"é", ê:"ế", i:"í", o:"ó", ô:"ố", ơ:"ớ", u:"ú", ư:"ứ", y:"ý",
+               A:"Á", Ă:"Ắ", Â:"Ấ", E:"É", Ê:"Ế", I:"Í", O:"Ó", Ô:"Ố", Ơ:"Ớ", U:"Ú", Ư:"Ứ", Y:"Ý" },
+      huyen: { a:"à", ă:"ằ", â:"ầ", e:"è", ê:"ề", i:"ì", o:"ò", ô:"ồ", ơ:"ờ", u:"ù", ư:"ừ", y:"ỳ",
+               A:"À", Ă:"Ằ", Â:"Ầ", E:"È", Ê:"Ề", I:"Ì", O:"Ò", Ô:"Ồ", Ơ:"Ờ", U:"Ù", Ư:"Ừ", Y:"Ỳ" },
+      hoi:   { a:"ả", ă:"ẳ", â:"ẩ", e:"ẻ", ê:"ể", i:"ỉ", o:"ỏ", ô:"ổ", ơ:"ở", u:"ủ", ư:"ử", y:"ỷ",
+               A:"Ả", Ă:"Ẳ", Â:"Ẩ", E:"Ẻ", Ê:"Ể", I:"Ỉ", O:"Ỏ", Ô:"Ổ", Ơ:"Ở", U:"Ủ", Ư:"Ử", Y:"Ỷ" },
+      nga:   { a:"ã", ă:"ẵ", â:"ẫ", e:"ẽ", ê:"ễ", i:"ĩ", o:"õ", ô:"ỗ", ơ:"ỡ", u:"ũ", ư:"ữ", y:"ỹ",
+               A:"Ã", Ă:"Ẵ", Â:"Ẫ", E:"Ẽ", Ê:"Ễ", I:"Ĩ", O:"Õ", Ô:"Ỗ", Ơ:"Ỡ", U:"Ũ", Ư:"Ữ", Y:"Ỹ" },
+      nang:  { a:"ạ", ă:"ặ", â:"ậ", e:"ẹ", ê:"ệ", i:"ị", o:"ọ", ô:"ộ", ơ:"ợ", u:"ụ", ư:"ự", y:"ỵ",
+               A:"Ạ", Ă:"Ặ", Â:"Ậ", E:"Ẹ", Ê:"Ệ", I:"Ị", O:"Ọ", Ô:"Ộ", Ơ:"Ợ", U:"Ụ", Ư:"Ự", Y:"Ỵ" },
+      mu:    { a:"â", A:"Â", e:"ê", E:"Ê", o:"ô", O:"Ô" },
+      moc:   { o:"ơ", O:"Ơ", u:"ư", U:"Ư" },
+      d:     { d:"đ", D:"Đ" }
+    };
+
+    function applyTone(toneKey) {
+      if (!out.value) return;
+      const last = out.value.slice(-1);
+      const mapped = TONE_MAP[toneKey]?.[last];
+      if (mapped) {
+        out.value = out.value.slice(0, -1) + mapped;
+      }
+    }
+
+    document.querySelectorAll("#toneBar .tone").forEach(btn => {
+      btn.onclick = () => applyTone(btn.dataset.tone);
+    });
+
+    function renderLegend() {
+      if (group === 1) {
+        legendBox.innerHTML = "<b>Nhóm 1 (A–M):</b> " + Object.entries(MAP_1).map(([k,v]) => `<b>${v}</b>:${k}`).join(" · ");
+      } else if (group === 2) {
+        legendBox.innerHTML = "<b>Nhóm 2 (N–Z):</b> " + Object.entries(MAP_2).map(([k,v]) => `<b>${v}</b>:${k}`).join(" · ");
+      } else {
+        legendBox.innerHTML = "<b>Nhóm 3 (Dấu):</b> Sắc:1000 · Huyền:0100 · Hỏi:0010 · Ngã:0001 · Nặng:1100 · Mũ:1110 · Móc:1011 · Đ:1111";
+      }
+    }
+    renderLegend();
+
+    document.getElementById("groupBtn").onclick = (e) => {
+      group = group === 1 ? 2 : group === 2 ? 3 : 1;
+      e.target.textContent = group === 1 ? "Nhóm 1: A → M" : group === 2 ? "Nhóm 2: N → Z" : "Nhóm 3: Dấu";
+      lastPattern = "";
+      locked = false;
+      renderLegend();
+    };
+    document.getElementById("spaceBtn").onclick = () => { out.value += " "; };
+    document.getElementById("backBtn").onclick = () => { out.value = out.value.slice(0, -1); };
+    document.getElementById("clearBtn").onclick = () => { out.value = ""; };
+
+    function fingerPattern(lm) {
+      const tips = [8, 12, 16, 20];
+      const pips = [6, 10, 14, 18];
+      return tips.map((t, i) => (lm[t].y < lm[pips[i]].y ? "1" : "0")).join("");
+    }
+
+    document.getElementById("startBtn").onclick = async () => {
+      try {
+        badge.textContent = "Đang xin quyền camera...";
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+
+        if (!landmarker) {
+          badge.textContent = "Đang tải mô hình AI...";
+          const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+          landmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+              delegate: "GPU"
+            },
+            runningMode: "VIDEO",
+            numHands: 1
+          });
+        }
+        running = true;
+        badge.textContent = "Sẵn sàng — đưa tay vào khung";
+        requestAnimationFrame(loop);
+      } catch (err) {
+        badge.textContent = "Lỗi: " + (err.message || err);
+      }
+    };
+
+    function loop() {
+      if (!running) return;
+      if (video.readyState >= 2 && landmarker) {
+        const res = landmarker.detectForVideo(video, performance.now());
+        if (res.landmarks?.length) {
+          const pattern = fingerPattern(res.landmarks[0]);
+          const map = group === 1 ? MAP_1 : group === 2 ? MAP_2 : MAP_3;
+          const val = map[pattern];
+          const now = performance.now();
+
+          if (pattern === lastPattern) {
+            const dt = now - holdStart;
+            const pct = Math.min(100, Math.round(dt / 10));
+            badge.textContent = `${pattern} → ${val || "?"} (${pct}%)`;
+            if (dt >= 1000 && !locked && val) {
+              if (group === 3) applyTone(val);
+              else out.value += val.toLowerCase();
+              locked = true;
+            }
+          } else {
+            lastPattern = pattern;
+            holdStart = now;
+            locked = false;
+          }
+        } else {
+          badge.textContent = "Không thấy tay";
+          lastPattern = "";
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
